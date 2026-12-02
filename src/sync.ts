@@ -185,6 +185,8 @@ async function syncOnce() {
   if (error) throw error;
   const remote = new Map((data as unknown as Row[]).map((r) => [r.id, r]));
   const local = useStore.getState().boards;
+  // Each board's edit time as this round saw it (an edit made while the round runs changes it).
+  const localAt = new Map(local.map((b) => [b.id, b.updatedAt]));
   const known = pushed();
 
   const toPush: BoardMeta[] = [];
@@ -232,32 +234,39 @@ async function syncOnce() {
     if (e2) throw e2;
     const pulled = new Map<string, BoardMeta>();
     const merged: BoardMeta[] = [];
-    for (const r of full as Row[]) {
-      const theirs = { ...(r.content ?? { nodes: [], edges: [] }) };
-      const meta = toMeta(r);
-      if (!toMerge.includes(r.id)) {
-        // The open board may have been saved again since this round started: keep those edits.
-        const keep = r.id === open && openAtStart ? mergeBoards(openAtStart, await db.loadBoard(r.id), theirs) : theirs;
-        await db.saveBoard(r.id, keep);
-        await db.saveSynced(r.id, { meta, content: theirs });
-        pulled.set(r.id, meta);
-        continue;
+    // Each board is read, combined and written back without a local edit (a Quick capture into
+    // the Inbox, a card moved into a board) landing in between and being overwritten.
+    await db.withBoards(async () => {
+      for (const r of full as Row[]) {
+        const theirs = { ...(r.content ?? { nodes: [], edges: [] }) };
+        const meta = toMeta(r);
+        const mineMeta = useStore.getState().boards.find((b) => b.id === r.id);
+        const base = await db.loadSynced(r.id);
+        const mine = await db.loadBoard(r.id);
+        // Edited on this device after this round looked at it: those edits are combined in, never dropped.
+        const editedSince = !!mineMeta && localAt.has(r.id) && mineMeta.updatedAt !== localAt.get(r.id);
+        if (!toMerge.includes(r.id) && !editedSince) {
+          // The open board may have been saved again since this round started: keep those edits.
+          const keep = r.id === open && openAtStart ? mergeBoards(openAtStart, mine, theirs) : theirs;
+          await db.saveBoard(r.id, keep);
+          await db.saveSynced(r.id, { meta, content: theirs });
+          pulled.set(r.id, meta);
+          continue;
+        }
+        // Changed on both sides: combine them, then upload the result.
+        const content = mergeBoards(base?.content, mine, theirs);
+        const both = mergeMeta(base?.meta, mineMeta ?? meta, meta);
+        await db.saveBoard(r.id, content);
+        merged.push({ ...both, updatedAt: Math.max(Date.now(), meta.updatedAt + 1, (mineMeta?.updatedAt ?? 0) + 1) });
       }
-      // Changed on both sides: combine them, then upload the result.
-      const base = await db.loadSynced(r.id);
-      const mine = await db.loadBoard(r.id);
-      const mineMeta = useStore.getState().boards.find((b) => b.id === r.id) ?? meta;
-      const content = mergeBoards(base?.content, mine, theirs);
-      const both = mergeMeta(base?.meta, mineMeta, meta);
-      await db.saveBoard(r.id, content);
-      merged.push({ ...both, updatedAt: Math.max(Date.now(), meta.updatedAt + 1, mineMeta.updatedAt + 1) });
-    }
-    const changed = new Map([...pulled, ...merged.map((m) => [m.id, m] as const)]);
-    mergeIndex((boards) => [
-      ...boards.map((b) => changed.get(b.id) ?? b),
-      ...[...pulled.values()].filter((m) => !boards.some((b) => b.id === m.id)),
-    ]);
-    for (const m of pulled.values()) setPushed(m.id, m.updatedAt);
+      const changed = new Map([...pulled, ...merged.map((m) => [m.id, m] as const)]);
+      mergeIndex((boards) => [
+        ...boards.map((b) => changed.get(b.id) ?? b),
+        ...[...pulled.values()].filter((m) => !boards.some((b) => b.id === m.id)),
+      ]);
+      for (const m of pulled.values()) setPushed(m.id, m.updatedAt);
+    });
+    const changed = new Set([...pulled.keys(), ...merged.map((m) => m.id)]);
     const mergedExpected = new Map(merged.map((m) => [m.id, Number(remote.get(m.id)!.updated_at)]));
     if (await pushBoards(merged, mergedExpected)) again = true;
     if (changed.has(open)) await useStore.getState().reloadBoard(open, openAtStart);

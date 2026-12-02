@@ -243,8 +243,10 @@ export const useStore = create<State>((set, get) => {
       await setParent(move.id, parent);
     for (const [boardId, content] of Object.entries(move.stored)) {
       if (!get().boards.some((b) => b.id === boardId)) continue;
-      await db.saveBoard(boardId, content[side]);
-      touchBoard(boardId);
+      await db.withBoards(async () => {
+        await db.saveBoard(boardId, content[side]);
+        touchBoard(boardId);
+      });
     }
     const board = get().boards.find((b) => b.id === move.id);
     const where = parent ? get().boards.find((b) => b.id === parent) : null;
@@ -420,11 +422,13 @@ export const useStore = create<State>((set, get) => {
           set({ nodes: next.nodes, edges: next.edges });
           return;
         }
-        const before = await db.loadBoard(boardId);
-        const after = fn(before);
-        step.move!.stored[boardId] = { before, after };
-        await db.saveBoard(boardId, after);
-        touchBoard(boardId);
+        await db.withBoards(async () => {
+          const before = await db.loadBoard(boardId);
+          const after = fn(before);
+          step.move!.stored[boardId] = { before, after };
+          await db.saveBoard(boardId, after);
+          touchBoard(boardId);
+        });
       };
       if (from !== parentId) await setParent(id, parentId);
       if (from && from !== parentId)
@@ -615,10 +619,12 @@ export const useStore = create<State>((set, get) => {
     patchCard: async (boardId, cardId, patch) => {
       if (!editable()) return;
       if (boardId === get().currentId) return get().updateData(cardId, patch);
-      const content = await db.loadBoard(boardId);
-      content.nodes = content.nodes.map((n) => (n.id === cardId ? { ...n, data: { ...n.data, ...patch } } : n));
-      await db.saveBoard(boardId, content);
-      touchBoard(boardId);
+      await db.withBoards(async () => {
+        const content = await db.loadBoard(boardId);
+        content.nodes = content.nodes.map((n) => (n.id === cardId ? { ...n, data: { ...n.data, ...patch } } : n));
+        await db.saveBoard(boardId, content);
+        touchBoard(boardId);
+      });
     },
 
     appendCard: async (boardId, card) => {
@@ -627,10 +633,13 @@ export const useStore = create<State>((set, get) => {
         set({ nodes: [...get().nodes, card] });
         return;
       }
-      const content = await db.loadBoard(boardId);
-      content.nodes = [...content.nodes, card];
-      await db.saveBoard(boardId, content);
-      touchBoard(boardId);
+      // A card for a board that isn't open (Quick capture into the Inbox): written straight to storage.
+      await db.withBoards(async () => {
+        const content = await db.loadBoard(boardId);
+        content.nodes = [...content.nodes, card];
+        await db.saveBoard(boardId, content);
+        touchBoard(boardId);
+      });
     },
 
     insertCards: (nodes, edges) => {
@@ -752,9 +761,12 @@ export const useStore = create<State>((set, get) => {
 
 // ---------- Persistence ----------
 
+/** A new edit time for a board: always a different (later) value than it had, so the edit is never mistaken for synced. */
+export const editedAt = (b: BoardMeta) => Math.max(Date.now(), b.updatedAt + 1);
+
 /** Mark a board edited (so it syncs) after changing it directly in IndexedDB. */
 function touchBoard(id: string) {
-  const boards = useStore.getState().boards.map((b) => (b.id === id ? { ...b, updatedAt: Date.now() } : b));
+  const boards = useStore.getState().boards.map((b) => (b.id === id ? { ...b, updatedAt: editedAt(b) } : b));
   useStore.setState({ boards });
   db.saveIndex(boards);
 }
@@ -783,7 +795,7 @@ async function saveNow(id: string) {
   const json = contentKey(nodes, edges);
   if (lastSaved.get(id) === json) return;
   lastSaved.set(id, json);
-  const boards = useStore.getState().boards.map((b) => (b.id === id ? { ...b, updatedAt: Date.now() } : b));
+  const boards = useStore.getState().boards.map((b) => (b.id === id ? { ...b, updatedAt: editedAt(b) } : b));
   useStore.setState({ boards });
   await db.saveIndex(boards);
 }

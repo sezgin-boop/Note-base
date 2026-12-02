@@ -21,6 +21,17 @@ export const loadBoard = async (id: string): Promise<BoardContent> =>
   (await get<BoardContent>(`board:${id}`)) ?? { nodes: [], edges: [] };
 export const hasBoard = async (id: string) => (await get(`board:${id}`)) !== undefined;
 export const saveBoard = (id: string, content: BoardContent) => set(`board:${id}`, content);
+
+let boardLock: Promise<unknown> = Promise.resolve();
+/**
+ * Run a read-change-write of stored boards (a card added to a board that isn't open, a sync
+ * download) without another one interleaving, so neither overwrites what the other just wrote.
+ */
+export function withBoards<T>(fn: () => Promise<T>): Promise<T> {
+  const run = boardLock.then(fn, fn);
+  boardLock = run.catch(() => {});
+  return run;
+}
 export const deleteBoard = async (id: string, silent = false) => {
   await del(`board:${id}`);
   await del(`synced:${id}`);
