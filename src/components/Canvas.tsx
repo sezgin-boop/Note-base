@@ -28,6 +28,7 @@ import { HeadingNode, NoteNode, TodoNode } from '../nodes/TextNodes';
 import { BoardNode, ColorNode, FrameNode, ProjectNode, SceneNode } from '../nodes/WorkNodes';
 import { BIG_BOARD, SELECTION, useStore } from '../store';
 import { SectionDrawLayer } from './SectionDraw';
+import { EdgeView } from './EdgeView';
 import { BOARD_DRAG, boardCardAt, dropTargetAt, highlightSlot, pointOf, settleSlot } from './dropTargets';
 import { useDraw } from '../draw';
 import { DrawNode } from '../nodes/DrawNode';
@@ -59,6 +60,8 @@ const nodeTypes = Object.fromEntries(
 const FIT_VIEW = { padding: 0.2, maxZoom: 1 };
 const MOD_KEYS = ['Meta', 'Control'];
 const EDGE_OPTIONS = { type: 'default', interactionWidth: 20 };
+// Every connection uses the same line, with a delete button while it is selected.
+const edgeTypes = { default: EdgeView };
 const PRO_OPTIONS = { hideAttribution: true };
 const MINIMAP_SIZE = { width: 180, height: 120 };
 const minimapColor = (n: { data: unknown }) => ((n.data as CardNode['data'])?.color as string) || 'var(--minimap-node)';
@@ -203,13 +206,49 @@ async function dropBoardInto(cardId: string, targetCardId: string) {
 /** What lights up on a board card (the node itself carries React Flow's position transform). */
 const cardFace = (el: HTMLElement | null) => el?.querySelector<HTMLElement>('.board-card') ?? null;
 
-/** The board card a dragged board card would go into, if any (lit up while hovering). */
+/** How long a board card has to be held over another one before letting go puts it inside. */
+const BOARD_DWELL = 700;
+let dwell: { id: string; since: number; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** Forget the board card being hovered (the drag ended or left it). */
+function endBoardDwell() {
+  if (dwell) clearTimeout(dwell.timer);
+  dwell = null;
+}
+
+/**
+ * The board card a dragged board card would go into. Passing over or brushing past board cards
+ * just moves the card: it only goes inside when held over the middle of another board card for
+ * a moment (that card lights up then), so board cards can be rearranged freely next to each other.
+ */
 function boardDropTarget(dragged: CardNode, x: number, y: number) {
   const s = useStore.getState();
   const el = boardCardAt(x, y, dragged.id);
   const into = el ? s.nodes.find((n) => n.id === el.dataset.id)?.data.boardId : undefined;
   const id = dragged.data.boardId;
-  return el && id && into && s.canMoveBoard(id, into) ? el : null;
+  const face = el && cardFace(el);
+  const r = (face ?? el)?.getBoundingClientRect();
+  // The middle of the card, not its rim.
+  const inside =
+    !!r &&
+    x > r.left + r.width * 0.2 &&
+    x < r.right - r.width * 0.2 &&
+    y > r.top + r.height * 0.2 &&
+    y < r.bottom - r.height * 0.2;
+  if (!el || !id || !into || !inside || !s.canMoveBoard(id, into)) {
+    endBoardDwell();
+    highlightSlot(null);
+    return null;
+  }
+  const target = el.dataset.id!;
+  if (dwell?.id !== target) {
+    endBoardDwell();
+    highlightSlot(null);
+    // Lights up after the wait even if the pointer stays still.
+    dwell = { id: target, since: Date.now(), timer: setTimeout(() => (highlightSlot(face), haptic()), BOARD_DWELL) };
+    return null;
+  }
+  return Date.now() - dwell.since >= BOARD_DWELL ? el : null;
 }
 
 /**
@@ -351,7 +390,7 @@ function useTouchNavigation(
       useStore.getState().setNodes((ns) => ns.map((n) => (moves.has(n.id) ? { ...n, position: moves.get(n.id)! } : n)));
       const node = useStore.getState().nodes.find((n) => n.id === hold!.id);
       if (node?.type === 'image') highlightSlot(dropTargetAt(hold.finger.x, hold.finger.y, node.id));
-      if (node?.type === 'board') highlightSlot(cardFace(boardDropTarget(node, hold.finger.x, hold.finger.y)));
+      if (node?.type === 'board') boardDropTarget(node, hold.finger.x, hold.finger.y);
     };
     // Near the screen edge, the board scrolls along so a card can travel far.
     const edgeScroll = () => {
@@ -815,7 +854,7 @@ export function Canvas() {
   const onNodeDrag: OnNodeDrag<CardNode> = (e, __, dragged) => {
     if (dragged.length === 1 && dragged[0].type === 'board') {
       const { x, y } = pointOf(e as unknown as MouseEvent);
-      highlightSlot(cardFace(boardDropTarget(dragged[0], x, y)));
+      boardDropTarget(dragged[0], x, y);
     }
     const img = imageBeingDropped(dragged);
     if (img) {
@@ -851,6 +890,8 @@ export function Canvas() {
       if (slot && (slot.dataset.dropKind ?? 'image') === 'image')
         return fillSlot(slot.dataset.dropTarget!, galleryOf(node.data), id);
       const into = node.type === 'board' ? boardDropTarget(node, x, y) : null;
+      endBoardDwell();
+      highlightSlot(null);
       if (into) return void dropBoardInto(id, into.dataset.id!);
       s.selectOnly(id);
     },
@@ -893,6 +934,7 @@ export function Canvas() {
         nodes={shownNodes}
         edges={shownEdges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
@@ -922,6 +964,8 @@ export function Canvas() {
           if (dragged.length === 1 && dragged[0].type === 'board') {
             const { x, y } = pointOf(e as unknown as MouseEvent);
             const into = boardDropTarget(dragged[0], x, y);
+            endBoardDwell();
+            highlightSlot(null);
             if (into) void dropBoardInto(dragged[0].id, into.dataset.id!);
             return;
           }
