@@ -30,6 +30,8 @@ interface BoardMove {
   id: string;
   before: string | null;
   after: string | null;
+  /** The order of all boards in the sidebar before / after (when the move also chose a place in the list). */
+  order?: { before: string[]; after: string[] };
   stored: Record<string, { before: BoardContent; after: BoardContent }>;
 }
 
@@ -115,7 +117,11 @@ interface State {
    * Put a board inside another one (or back at the top level with null). Its card moves along:
    * it leaves the old parent board and shows up on the new one (at `at`, or beside the cards there).
    */
-  moveBoard: (id: string, parentId: string | null, at?: XYPosition) => Promise<void>;
+  /**
+   * Put a board inside `parentId` (null: top level). `at` places its card on that board's canvas.
+   * `beforeId` also picks its place in the sidebar list: before that sibling (null: last, undefined: keep the order).
+   */
+  moveBoard: (id: string, parentId: string | null, at?: XYPosition, beforeId?: string | null) => Promise<void>;
 
   onNodesChange: (changes: NodeChange<CardNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<CardEdge>[]) => void;
@@ -236,11 +242,35 @@ export const useStore = create<State>((set, get) => {
     await db.saveIndex(boards);
   };
 
+  /** `boards` with one board taken out and put under `parentId`, before the sibling `beforeId` (null: after the last sibling). */
+  const placeBoard = (boards: BoardMeta[], id: string, parentId: string | null, beforeId: string | null): BoardMeta[] => {
+    const me = boards.find((b) => b.id === id)!;
+    const rest = boards.filter((b) => b.id !== id);
+    let at = beforeId ? rest.findIndex((b) => b.id === beforeId) : -1;
+    if (at < 0) {
+      let last = -1;
+      rest.forEach((b, i) => (b.parentId ?? null) === parentId && (last = i));
+      at = last < 0 ? rest.length : last + 1;
+    }
+    return [...rest.slice(0, at), { ...me, parentId }, ...rest.slice(at)];
+  };
+  /** The sidebar order restored from a list of ids (boards not in it keep their relative place at the end). */
+  const inOrder = (boards: BoardMeta[], ids: string[]) => {
+    const pos = new Map(ids.map((x, i) => [x, i]));
+    return [...boards].sort((a, b) => (pos.get(a.id) ?? 1e9) - (pos.get(b.id) ?? 1e9));
+  };
+
   /** Put a moved board (and the other boards' cards) back as they were before or after the move. */
   const replayMove = async (move: BoardMove, side: 'before' | 'after') => {
     const parent = move[side];
-    if (get().boards.some((b) => b.id === move.id) && (parent === null || get().boards.some((b) => b.id === parent)))
+    const now = get().boards.find((b) => b.id === move.id);
+    if (now && (now.parentId ?? null) !== parent && (parent === null || get().boards.some((b) => b.id === parent)))
       await setParent(move.id, parent);
+    if (move.order) {
+      const boards = inOrder(get().boards, move.order[side]);
+      set({ boards });
+      await db.saveIndex(boards);
+    }
     for (const [boardId, content] of Object.entries(move.stored)) {
       if (!get().boards.some((b) => b.id === boardId)) continue;
       await db.withBoards(async () => {
@@ -250,7 +280,9 @@ export const useStore = create<State>((set, get) => {
     }
     const board = get().boards.find((b) => b.id === move.id);
     const where = parent ? get().boards.find((b) => b.id === parent) : null;
-    if (board) {
+    if (board && move.before === move.after) {
+      toast(side === 'before' ? `“${board.name}” is back in its old place` : `“${board.name}” is back in its new place`);
+    } else if (board) {
       const place = where ? `inside “${where.icon} ${where.name}”` : 'at the top level';
       toast(side === 'before' ? `“${board.name}” is back ${place}` : `“${board.name}” is ${place} again`);
     }
@@ -408,10 +440,27 @@ export const useStore = create<State>((set, get) => {
       return get().boards.some((b) => b.id === parentId) && !collectDescendants(id).includes(parentId);
     },
 
-    moveBoard: async (id, parentId, at) => {
+    moveBoard: async (id, parentId, at, beforeId) => {
       if (!get().canMoveBoard(id, parentId)) return;
       const board = get().boards.find((b) => b.id === id)!;
       const from = board.parentId;
+      const orderBefore = get().boards.map((b) => b.id);
+      // Only the place in the list changes (same parent): no cards or board edit times are touched.
+      if ((from ?? null) === parentId && beforeId !== undefined) {
+        const boards = placeBoard(get().boards, id, parentId, beforeId);
+        const after = boards.map((b) => b.id);
+        if (after.join() === orderBefore.join()) return;
+        set({
+          boards,
+          past: [
+            ...get().past.slice(-60),
+            { ...snapshot(), move: { id, before: from, after: parentId, stored: {}, order: { before: orderBefore, after } } },
+          ],
+          future: [],
+        });
+        await db.saveIndex(boards);
+        return;
+      }
       const isCard = (n: CardNode) => n.type === 'board' && n.data.boardId === id;
       // The whole move is one undo step on the open board, remembering the other boards it changed.
       const step: Snapshot = { ...snapshot(), move: { id, before: from, after: parentId, stored: {} } };
@@ -431,6 +480,12 @@ export const useStore = create<State>((set, get) => {
         });
       };
       if (from !== parentId) await setParent(id, parentId);
+      if (beforeId !== undefined) {
+        const boards = placeBoard(get().boards, id, parentId, beforeId);
+        set({ boards });
+        await db.saveIndex(boards);
+        step.move!.order = { before: orderBefore, after: boards.map((b) => b.id) };
+      }
       if (from && from !== parentId)
         await editBoard(from, (c) => {
           const gone = new Set(c.nodes.filter(isCard).map((n) => n.id));

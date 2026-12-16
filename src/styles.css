@@ -5345,8 +5345,73 @@ body.touch-sizing {
 }
 
 /* ---------- Putting boards inside boards ---------- */
-.tree-item[draggable='true'] {
-  -webkit-user-drag: element;
+.tree {
+  position: relative;
+}
+.tree-item {
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background 0.12s,
+    color 0.12s,
+    opacity 0.12s;
+}
+.tree-item.lifted {
+  opacity: 0;
+  pointer-events: none;
+}
+body.tree-dragging {
+  cursor: grabbing;
+}
+body.tree-dragging .tree-item {
+  cursor: grabbing;
+}
+/* where the dragged board will land */
+.tree-gap {
+  position: absolute;
+  right: 4px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 2px dashed var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    top 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 0.16s;
+  animation: pop-in 0.14s ease-out;
+}
+.tree-ghost {
+  position: fixed;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.28),
+    0 0 0 1px var(--border);
+  pointer-events: none;
+  transform: rotate(-1.5deg) scale(1.03);
 }
 .tree-item.drop-into {
   background: var(--brand-soft);

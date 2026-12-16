@@ -15,11 +15,13 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { cloudConfigured } from '../cloud';
 import { useCloud } from '../sync';
 import { SyncLabel, useCanInstall } from './Dialogs';
-import { useState } from 'react';
-import { BOARD_DRAG } from './dropTargets';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { justDragged, rowDragStart, useTreeDrag, useTreeTouchLock } from './treeDrag';
 import { exportWorkspace, importWorkspace } from '../db';
 import { isPhone, useStore, type Panel } from '../store';
 import type { BoardMeta } from '../types';
@@ -67,40 +69,6 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (e: string) => void; 
   );
 }
 
-/** The board being dragged in the sidebar (dataTransfer can't be read while hovering). */
-let draggingBoard: string | null = null;
-
-/** Drag-and-drop props that put the dragged board inside `parentId` (null: the top level). */
-function useBoardDrop(parentId: string | null, onDrop?: () => void) {
-  const [over, setOver] = useState(false);
-  const fits = () => !!draggingBoard && draggingBoard !== parentId && useStore.getState().canMoveBoard(draggingBoard, parentId);
-  return {
-    over,
-    props: {
-      onDragOver: (e: React.DragEvent) => {
-        if (!e.dataTransfer.types.includes(BOARD_DRAG) || !fits()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
-        setOver(true);
-      },
-      onDragLeave: (e: React.DragEvent) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false);
-      },
-      onDrop: (e: React.DragEvent) => {
-        setOver(false);
-        const id = e.dataTransfer.getData(BOARD_DRAG);
-        if (!id) return;
-        e.preventDefault();
-        e.stopPropagation();
-        draggingBoard = null;
-        useStore.getState().moveBoard(id, parentId);
-        onDrop?.();
-      },
-    },
-  };
-}
-
 /** "Move to…": every board this one may go into, as an indented list, plus the top level. */
 function MovePicker({ board, onClose }: { board: BoardMeta; onClose: () => void }) {
   const { boards, canMoveBoard, moveBoard } = useStore();
@@ -141,6 +109,30 @@ function MovePicker({ board, onClose }: { board: BoardMeta; onClose: () => void 
   );
 }
 
+/** Where the board will land while it is dragged: the gap the rows slid apart to make. */
+function TreeGap() {
+  const gap = useTreeDrag((d) => d.gap);
+  const name = useTreeDrag((d) => d.ghost);
+  if (!gap) return null;
+  return (
+    <div className="tree-gap" style={{ top: gap.top + 2, left: gap.left, height: gap.height - 4 }}>
+      <span>{name?.icon}</span> {name?.name}
+    </div>
+  );
+}
+
+/** The board following the pointer. */
+function TreeGhost() {
+  const g = useTreeDrag((d) => d.ghost);
+  if (!g) return null;
+  return createPortal(
+    <div className="tree-ghost" style={{ left: g.x + 12, top: g.y - 17, width: g.w }}>
+      <span>{g.icon}</span> {g.name}
+    </div>,
+    document.body,
+  );
+}
+
 function TreeItem({ board, depth }: { board: BoardMeta; depth: number }) {
   const { boards, currentId, openBoard, renameBoard, removeBoard, readOnly } = useStore();
   const children = boards.filter((b) => b.parentId === board.id);
@@ -148,22 +140,23 @@ function TreeItem({ board, depth }: { board: BoardMeta; depth: number }) {
   const [editing, setEditing] = useState(false);
   const [picker, setPicker] = useState(false);
   const [moving, setMoving] = useState(false);
-  // Dropping a board here opens this one, so the board just put inside shows.
-  const drop = useBoardDrop(board.id, () => setOpen(true));
+  const { dragId, shift, into, reveal } = useTreeDrag(
+    useShallow((d) => ({ dragId: d.dragId, shift: d.shifts[board.id] ?? 0, into: d.into === board.id, reveal: d.reveal })),
+  );
+  // A board just put inside this one: open it, so it shows.
+  useEffect(() => {
+    if (reveal === board.id) setOpen(true);
+  }, [reveal, board.id]);
   const active = board.id === currentId;
   return (
     <>
       <div
-        className={`tree-item ${active ? 'active' : ''} ${drop.over ? 'drop-into' : ''}`}
-        style={{ paddingLeft: 8 + depth * 14 }}
-        draggable={!readOnly && !editing}
-        onDragStart={(e) => {
-          draggingBoard = board.id;
-          e.dataTransfer.setData(BOARD_DRAG, board.id);
-          e.dataTransfer.effectAllowed = 'move';
-        }}
-        onDragEnd={() => (draggingBoard = null)}
-        {...(readOnly ? {} : drop.props)}
+        className={`tree-item ${active ? 'active' : ''} ${into ? 'drop-into' : ''} ${dragId === board.id ? 'lifted' : ''}`}
+        data-board-id={board.id}
+        data-depth={depth}
+        style={{ paddingLeft: 8 + depth * 14, ...(shift ? { transform: `translateY(${shift}px)` } : {}) }}
+        onPointerDown={(e) => !editing && rowDragStart(e, board.id, e.currentTarget.closest('.tree'))}
+        onClickCapture={(e) => justDragged() && (e.stopPropagation(), e.preventDefault())}
         onClick={() => {
           openBoard(board.id);
           if (isPhone()) useStore.getState().toggleSidebar();
@@ -222,7 +215,7 @@ function TreeItem({ board, depth }: { board: BoardMeta; depth: number }) {
           </button>
         )}
       </div>
-      {open && children.map((c) => <TreeItem key={c.id} board={c} depth={depth + 1} />)}
+      {open && dragId !== board.id && children.map((c) => <TreeItem key={c.id} board={c} depth={depth + 1} />)}
     </>
   );
 }
@@ -238,8 +231,8 @@ export function Sidebar() {
   const user = useCloud((c) => c.user);
   const canInstall = useCanInstall();
   const roots = boards.filter((b) => !b.parentId);
-  // Dropped on the list itself (not on a board): back to the top level.
-  const rootDrop = useBoardDrop(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+  useTreeTouchLock(treeRef);
 
   const newBoard = async (template?: TemplateId, name = 'New board', icon = '📁') => {
     setMenu(false);
@@ -347,11 +340,13 @@ export function Sidebar() {
           </button>
         </div>
       )}
-      <div className={`tree ${rootDrop.over ? 'drop-root' : ''}`} {...(readOnly ? {} : rootDrop.props)}>
+      <div className="tree" ref={treeRef}>
         {roots.map((b) => (
           <TreeItem key={b.id} board={b} depth={0} />
         ))}
+        <TreeGap />
       </div>
+      <TreeGhost />
 
       {readOnly ? (
         <a className="side-btn" href="/" target="_blank" rel="noreferrer">

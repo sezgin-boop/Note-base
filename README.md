@@ -77,6 +77,7 @@ It works fully without the cloud; everything is then stored only in the browser 
 - Tags: set them on a card or just write `#hashtags` in its text, then filter the board by tag from the top bar
 - Jobs panel (⌘J): every job across all boards, sorted by due date, with overdue count and paid / awaiting payment totals
 - Search (⌘K) across all boards, cards and tags
+- Rearranging boards: press and drag a board in the sidebar (on a phone: press and hold, then drag). The other boards slide apart to open a gap where it will land, shown as a dashed slot; the top and bottom of a row mean before / after that board, its middle means inside it (the row lights up). Let go below the list for the end of the top level. ⌘Z undoes the move. The order is kept on each device
 - Boards inside boards: drag a board in the sidebar onto another board (or onto the open board's canvas), hold a board card over the middle of another board card for a moment until it lights up and let go (just dropping it nearby only moves it, so board cards can be rearranged freely), or use the folder button beside a board (“Move into…”, handy on phones). The board becomes a sub-board and its card moves onto the new parent; drop it on the empty list to bring it back to the top level. ⌘Z undoes a move
 - Connections: click or tap a line to select it; a delete button appears on it (also Delete / Backspace, or right-click)
 - Image and video captions wrap onto as many lines as they need and the card grows downwards with them (the photo keeps its size); resize the card as usual

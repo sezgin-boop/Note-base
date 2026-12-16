@@ -59,7 +59,8 @@ const nodeTypes = Object.fromEntries(
 // redraw every card and arrow each time anything on the board changes.
 const FIT_VIEW = { padding: 0.2, maxZoom: 1 };
 const MOD_KEYS = ['Meta', 'Control'];
-const EDGE_OPTIONS = { type: 'default', interactionWidth: 20 };
+// A thin line is hard to hit: its clickable strip is wide, wider still for a finger.
+const EDGE_OPTIONS = { type: 'default', interactionWidth: matchMedia('(pointer: coarse)').matches ? 44 : 28 };
 // Every connection uses the same line, with a delete button while it is selected.
 const edgeTypes = { default: EdgeView };
 const PRO_OPTIONS = { hideAttribution: true };
@@ -755,6 +756,25 @@ export function Canvas() {
     settleSlot(cardId);
   };
 
+  /** A board from the sidebar let go over the canvas: inside the board card under it, else inside the open board. */
+  const dropBoardAt = (boardId: string, x: number, y: number) => {
+    const s = useStore.getState();
+    const at = rf.screenToFlowPosition({ x, y });
+    const card = boardCardAt(x, y);
+    const into = card ? s.nodes.find((n) => n.id === card.dataset.id)?.data.boardId : undefined;
+    if (into && into !== boardId && s.canMoveBoard(boardId, into)) return s.moveBoard(boardId, into);
+    if (s.canMoveBoard(boardId, s.currentId)) return s.moveBoard(boardId, s.currentId, { x: at.x - 110, y: at.y - 60 });
+    return toast('A board can’t go inside itself or its own sub-boards');
+  };
+  useEffect(() => {
+    const h = (e: Event) => {
+      const { id, x, y } = (e as CustomEvent<{ id: string; x: number; y: number }>).detail;
+      void dropBoardAt(id, x, y);
+    };
+    window.addEventListener('nb:board-drop', h);
+    return () => window.removeEventListener('nb:board-drop', h);
+  });
+
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     highlightSlot(null);
@@ -762,14 +782,7 @@ export function Canvas() {
     const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
     // A board dragged from the sidebar: it goes inside the open board (or the board card it lands on).
     const boardId = e.dataTransfer.getData(BOARD_DRAG);
-    if (boardId) {
-      const s = useStore.getState();
-      const card = boardCardAt(e.clientX, e.clientY);
-      const into = card ? s.nodes.find((n) => n.id === card.dataset.id)?.data.boardId : undefined;
-      if (into && into !== boardId && s.canMoveBoard(boardId, into)) return s.moveBoard(boardId, into);
-      if (s.canMoveBoard(boardId, s.currentId)) return s.moveBoard(boardId, s.currentId, { x: at.x - 110, y: at.y - 60 });
-      return toast('A board can’t go inside itself or its own sub-boards');
-    }
+    if (boardId) return dropBoardAt(boardId, e.clientX, e.clientY);
     const type = e.dataTransfer.getData('application/notebase') as CardType;
     if (type) {
       addTyped(type, at);
