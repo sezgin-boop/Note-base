@@ -18,11 +18,12 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import { cloudConfigured } from '../cloud';
 import { useCloud } from '../sync';
+import { downloadBackup } from './SyncWarning';
 import { SyncLabel, useCanInstall } from './Dialogs';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { justDragged, rowDragStart, useTreeDrag, useTreeTouchLock } from './treeDrag';
-import { exportWorkspace, importWorkspace } from '../db';
+import { importWorkspace } from '../db';
 import { isPhone, useStore, type Panel } from '../store';
 import type { BoardMeta } from '../types';
 import { TEMPLATES, type TemplateId } from '../templates';
@@ -241,14 +242,6 @@ export function Sidebar() {
     if (isPhone()) useStore.getState().toggleSidebar();
   };
 
-  const doExport = async () => {
-    const blob = await exportWorkspace();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `notebase-yedek-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-  };
-
   const doImport = () => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -371,7 +364,7 @@ export function Sidebar() {
           )}
           <div className="side-footer">
             <ThemePicker variant="side" />
-            <button className="side-btn" onClick={doExport} title="Back up all boards and media to one file">
+            <button className="side-btn" onClick={downloadBackup} title="Back up all boards and media to one file">
               <Download size={14} /> Back up
             </button>
             <button className="side-btn" onClick={doImport} title="Restore from a backup file">

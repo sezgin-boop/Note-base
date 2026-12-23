@@ -23,6 +23,7 @@ import { TOOLS, Toolbar, useAddAtCenter } from './components/Toolbar';
 import { TemplatesDialog } from './components/Templates';
 import { PhoneCaptureDialog } from './components/PhoneCapture';
 import { justCreated, useStore } from './store';
+import { SyncWarning } from './components/SyncWarning';
 
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
@@ -203,6 +204,7 @@ export default function App() {
         )}
         <main className="main">
           <Topbar />
+          <SyncWarning />
           <BoardSearch />
           <Canvas />
           {!readOnly && <Toolbar />}

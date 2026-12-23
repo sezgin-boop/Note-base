@@ -27,6 +27,8 @@ interface CloudState {
   lastSync: number | null;
   error: string | null;
   uploads: number;
+  /** This device used to sync, but its sign-in is gone. */
+  signedOut: boolean;
 }
 
 export const useCloud = create<CloudState>(() => ({
@@ -35,6 +37,7 @@ export const useCloud = create<CloudState>(() => ({
   lastSync: null,
   error: null,
   uploads: 0,
+  signedOut: false,
 }));
 
 const ls = {
@@ -433,6 +436,7 @@ export async function signOut() {
   await supabase?.auth.signOut();
   ls.set('pushed', {});
   localStorage.removeItem('notebase:syncUser');
+  useCloud.setState({ signedOut: false });
 }
 
 /** First sync of a device (or a different account) decides how local boards are merged. */
@@ -483,11 +487,11 @@ export function startSync() {
   const onSession = async (session: { user: { id: string; email?: string } } | null) => {
     const prev = useCloud.getState().user;
     if (!session) {
-      useCloud.setState({ user: null, status: 'off' });
+      useCloud.setState({ user: null, status: 'off', signedOut: !!localStorage.getItem('notebase:syncUser') });
       return;
     }
     if (prev?.id === session.user.id) return;
-    useCloud.setState({ user: { id: session.user.id, email: session.user.email ?? '' }, status: 'syncing' });
+    useCloud.setState({ user: { id: session.user.id, email: session.user.email ?? '' }, status: 'syncing', signedOut: false });
     try {
       await firstSyncForUser(session.user.id);
     } catch (e) {
