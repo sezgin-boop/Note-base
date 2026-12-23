@@ -814,6 +814,8 @@ a.side-btn {
 }
 .edge-delete {
   position: absolute;
+  /* above the cards, wherever on the line it shows up */
+  z-index: 10000;
   pointer-events: all;
   display: grid;
   place-items: center;
@@ -825,7 +827,13 @@ a.side-btn {
   color: #f87171;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
   cursor: pointer;
-  animation: pop-in 0.12s ease-out;
+  /* opacity only: an animated transform would override the one that positions the button */
+  animation: edge-delete-in 0.12s ease-out;
+}
+@keyframes edge-delete-in {
+  from {
+    opacity: 0;
+  }
 }
 .edge-delete:hover {
   background: #f87171;
